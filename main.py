@@ -14,6 +14,7 @@ from core.rag import RAGEngine
 from core.persistent_memory import PersistentMemory
 from agents.rag_agent import RAGAgent
 from agents.filesystem_agent import FileSystemAgent
+from agents.pdf_agent import PDFAgent
 from agents.word_agent import WordAgent
 from core.router import Router
 from config import ASSISTANT_NAME
@@ -40,33 +41,19 @@ def graceful_shutdown(persistent: PersistentMemory, speech_output: SpeechOutput)
     except Exception as e:
         logger.error(f"Shutdown error: {e}")
 
-def processCommand(user_input: str,llm: LLMCore,memory: ConversationMemory,persistent:PersistentMemory,router: Router,fs_agent: FileSystemAgent,word_agent:WordAgent,rag_agent:RAGAgent,speech_output: SpeechOutput):
+def processCommand(user_input: str,llm: LLMCore,memory: ConversationMemory,persistent:PersistentMemory,router: Router,fs_agent: FileSystemAgent,word_agent:WordAgent,rag_agent:RAGAgent,speech_output: SpeechOutput, pdf_agent: PDFAgent):
     agent = router.route(user_input)
     console.print(f"[dim]→ Routing to: {agent}[/dim]")
 
     persistent.extract_and_save_preference(user_input)
     persistent.extract_and_save_task(user_input)
 
-    if agent=="filesystem":
-        console.print(f"[dim]{ASSISTANT_NAME} is working on it...[/dim]")
-        result = fs_agent.safe_run(user_input)
+    agents = {"filesystem": fs_agent, "word": word_agent, "rag": rag_agent, "pdf": pdf_agent}
+    if agent in agents:
+        result = agents[agent].safe_run(user_input)
         persistent.addConversation("user", user_input)
         persistent.addConversation("agent", result)
-        console.print(f"\n[bold cyan]{ASSISTANT_NAME}:[/bold cyan] {result}\n")
-        speech_output.speak(result)
-    elif agent == "word":
-        console.print(f"[dim]{ASSISTANT_NAME} is working on your document...[/dim]")
-        result = word_agent.safe_run(user_input)
-        persistent.addConversation("user", user_input)
-        persistent.addConversation("agent", result)
-        console.print(f"\n[bold cyan]{ASSISTANT_NAME}:[/bold cyan] {result}\n")
-        speech_output.speak(result)
-    elif agent == "rag":
-        console.print(f"[dim]{ASSISTANT_NAME} is searching your knowledge base...[/dim]")
-        result = rag_agent.safe_run(user_input)
-        persistent.addConversation("user", user_input)
-        persistent.addConversation("agent", result)
-        console.print(f"\n[bold cyan]{ASSISTANT_NAME}:[/bold cyan] {result}\n")
+        console.print(f"{ASSISTANT_NAME}: {result}", markup=False)
         speech_output.speak(result)
     else:
         history = memory.getHistory()
@@ -169,7 +156,7 @@ def goForWakeWord(wakeword:WakeWordDetector,speech_output: SpeechOutput):
 
 
 
-def runWakeWordMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent):
+def runWakeWordMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent, pdf_agent: PDFAgent):
     goForWakeWord(wakeword,speech_output)
     rest_count = 0
     while True:
@@ -196,11 +183,11 @@ def runWakeWordMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOut
             console.print(f"[dim]Listening for wake word: 'Hey Daddy'...[/dim]")
             continue
 
-        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output)
+        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output,pdf_agent)
 
         console.print(f"[dim]Listening for wake word: 'Hey Daddy'...[/dim]")
 
-def runTextMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent):
+def runTextMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent, pdf_agent: PDFAgent):
     while True:
         user_input = console.input("[bold green]You said:[/bold green] ").strip()
 
@@ -214,9 +201,9 @@ def runTextMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,
         if is_special:
             continue
 
-        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output)
+        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output,pdf_agent)
 
-def runVoiceMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent):
+def runVoiceMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput,memory:ConversationMemory,persistent:PersistentMemory,wakeword:WakeWordDetector,router:Router,fs_agent:FileSystemAgent,word_agent: WordAgent, rag_agent:RAGAgent, pdf_agent: PDFAgent):
     while True:
         console.print("[dim]Press Enter to start recording...[/dim]")
         input()
@@ -235,7 +222,7 @@ def runVoiceMode(llm:LLMCore,speech_input:SpeechInput,speech_output:SpeechOutput
         if is_special:
             continue
 
-        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output)
+        processCommand(user_input, llm, memory, persistent, router, fs_agent, word_agent, rag_agent,speech_output,pdf_agent)
 
 
 
@@ -256,6 +243,7 @@ def main():
     wakeword = WakeWordDetector()
     fs_agent = FileSystemAgent()
     word_agent = WordAgent()
+    pdf_agent = PDFAgent()
     router = Router()
     rag_engine = RAGEngine()
     rag_agent  = RAGAgent(rag_engine)
@@ -276,11 +264,11 @@ def main():
 
     try:
         if mode == "text":
-            runTextMode(llm,speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent)
+            runTextMode(llm,speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent,pdf_agent)
         elif mode == "voice":
-            runVoiceMode(llm, speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent)
+            runVoiceMode(llm, speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent,pdf_agent)
         elif mode == "wake":
-            runWakeWordMode(llm, speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent)
+            runWakeWordMode(llm, speech_input, speech_output, memory,persistent, wakeword,router,fs_agent,word_agent,rag_agent,pdf_agent)
     except KeyboardInterrupt:
         console.print(f"\n[cyan]Daddy wants to leave urgently! Take care bye bye![/cyan]")
     finally:

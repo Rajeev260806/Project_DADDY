@@ -94,6 +94,7 @@ Rules:
 - name field is always a single file/folder name — never a full path
 - files field is always a fully expanded JSON array of filenames — never placeholders
 - Respond ONLY with the JSON. Nothing else.
+Use find for filename searches, list for directory contents and info for file properties. Preserve the source and destination of moves. Only select deletion for explicit deletion requests.
 """
 
 class FileSystemAgent(BaseAgent):
@@ -134,7 +135,7 @@ class FileSystemAgent(BaseAgent):
             HumanMessage(command)
         ]
 
-        response = self.llm.invoke(message)
+        response = self.llm.bind(format="json").invoke(message)
         raw = response.content.strip()
         if raw.startswith("```"):
             lines = raw.split("\n")

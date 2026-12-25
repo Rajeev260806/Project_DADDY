@@ -1,0 +1,31 @@
+# Assistant, configuration, and logging
+langchain-core
+langchain-ollama
+loguru
+python-dotenv
+rich
+
+# Microphone input, transcription, and speech output
+faster-whisper
+numpy
+pyttsx3
+sounddevice
+
+# Document processing, embeddings, and storage
+chromadb
+pypdf
+python-docx
+sentence-transformers
+
+# System tray and icon generation
+Pillow
+pystray
+playwright
+
+# PDF analysis, conversion, and Office automation
+PyMuPDF>=2.3
+pdf2docx
+openpyxl
+markdown-it-py
+pywin32; sys_platform == "win32"
+pymupdf4llm

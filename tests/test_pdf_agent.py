@@ -1,0 +1,160 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pymupdf
+from docx import Document
+from openpyxl import load_workbook
+
+from agents.pdf_agent import PDFAgent
+
+
+class PDFOperationsTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.agent = PDFAgent()
+        self.data = {"path": folder.name, "name": "sample.pdf"}
+        self.source = self.root / "sample.pdf"
+        with pymupdf.open() as doc:
+            for word in ("Apple", "APPLE", "Pear"):
+                doc.new_page().insert_text((60, 80), word)
+            doc.save(self.source)
+        self.digest = hashlib.sha256(self.source.read_bytes()).digest()
+
+    def run_op(self, action, **kwargs):
+        return getattr(self.agent, action)({**self.data, **kwargs})
+
+    def test_named_split_remaining_from_downloads(self):
+        self.source.rename(self.root / "Guide.pdf")
+        self.agent.llm = Mock(side_effect=AssertionError("Explicit splits need no LLM"))
+        command = ("Split Guide.pdf in Downloads into two PDFs. Save pages 1-2 as FirstHalf1.pdf "
+                   "and remaining pages as SecondHalf1.pdf.")
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertIn("Saved:", self.agent.safe_run(command))
+        for name, expected in [("FirstHalf1.pdf", ["Apple", "APPLE"]), ("SecondHalf1.pdf", ["Pear"])]:
+            with pymupdf.open(self.root / name) as doc:
+                self.assertEqual([page.get_text().strip() for page in doc], expected)
+        self.agent.llm.bind.assert_not_called()
+
+    def test_split_complement_in_original_order(self):
+        self.run_op("split", ranges=["the rest", 2], output_names=["rest.pdf", "middle.pdf"])
+        with pymupdf.open(self.root / "rest.pdf") as doc:
+            self.assertEqual([page.get_text().strip() for page in doc], ["Apple", "Pear"])
+        with self.assertRaisesRegex(ValueError, "no remaining pages"):
+            self.run_op("split", ranges=["1-3", "remaining"])
+        with self.assertRaisesRegex(ValueError, "only one output"):
+            self.run_op("split", ranges=["the rest", "remaining"])
+
+    def test_summary_dispatch_uses_page_selection(self):
+        self.agent._ask = Mock(return_value="summary")
+        for parsed, expected in [
+            ({"action": "summarize_page"}, "Page 1\nApple\n\nPage 2\nAPPLE\n\nPage 3\nPear"),
+            ({"action": "summarize", "pages": 3}, "Page 3\nPear"),
+        ]:
+            self.agent.parse_command = Mock(return_value={**self.data, **parsed})
+            self.assertEqual(self.agent.safe_run("Summarize the PDF"), "summary")
+            self.assertEqual(self.agent._ask.call_args.args[1], expected)
+
+    def test_read_search_count(self):
+        self.assertEqual(self.run_op("extract_text", pages="3,1"), "Page 3\nPear\n\nPage 1\nApple")
+        self.assertIn("Words: 3\nCharacters: 14\nPages: 3", self.run_op("word_count"))
+        self.assertIn("2 occurrence", self.run_op("search_text", query="apple"))
+        self.assertIn("1 occurrence", self.run_op("search_text", query="Apple", case_sensitive=True))
+        self.run_op("search_text", query="Pear", output_name="results.md")
+        self.assertIn("Page 3", (self.root / "results.md").read_text())
+
+    def test_scan(self):
+        with pymupdf.open() as original, pymupdf.open() as scan:
+            page = original.new_page()
+            page.insert_text((60, 80), "Pineapple", fontsize=24)
+            image = page.get_pixmap(dpi=150).tobytes("png")
+            scanned_page = scan.new_page()
+            scanned_page.insert_image(scanned_page.rect, stream=image)
+            scan.save(self.root / "scan.pdf")
+        try:
+            tessdata = Path(pymupdf.get_tessdata())
+            available = (tessdata / "eng.traineddata").is_file()
+        except RuntimeError:
+            available = False
+        if available:
+            self.assertIn("pineapple", self.run_op("extract_text", name="scan.pdf").lower())
+        else:
+            with self.assertRaisesRegex(ValueError, "Page 1 needs OCR"):
+                self.run_op("extract_text", name="scan.pdf")
+
+    def test_page_order_and_preservation(self):
+        cases = [
+            ("merge", {"files": ["sample.pdf"]*2}, "Apple APPLE Pear Apple APPLE Pear"),
+            ("extract_pages", {"pages": "3,1"}, "Pear Apple"),
+            ("delete_pages", {"pages": 2}, "Apple Pear"),
+            ("insert_pages", {"source": "sample.pdf", "pages": 3, "position": 1}, "Pear Apple APPLE Pear"),
+            ("duplicate_pages", {"pages": "2-3", "position": "end"}, "Apple APPLE Pear APPLE Pear"),
+            ("reorder_pages", {"pages": [3, 1, 2]}, "Pear Apple APPLE"),
+        ]
+        for action, options, expected in cases:
+            with self.subTest(action=action):
+                name = action + ".pdf"
+                self.run_op(action, output_name=name, **options)
+                with pymupdf.open(self.root / name) as doc:
+                    self.assertEqual(" ".join(p.get_text().strip() for p in doc), expected)
+        self.run_op("split", ranges=["1-2", 3], output_names=["first.pdf", "last.pdf"])
+        with pymupdf.open(self.root / "first.pdf") as doc:
+            self.assertEqual(len(doc), 2)
+        with self.assertRaises(FileExistsError):
+            self.run_op("split", ranges=[1, 2], output_names=["unused.pdf", "first.pdf"])
+        self.assertFalse((self.root / "unused.pdf").exists())
+        with self.assertRaises(FileExistsError):
+            self.run_op("delete_pages", pages=1, output_name="sample.pdf")
+        self.assertEqual(hashlib.sha256(self.source.read_bytes()).digest(), self.digest)
+        with self.assertRaises(ValueError):
+            self.run_op("extract_pages", pages="2-99")
+        self.run_op("delete_pages", pages=3, output_name="sample.pdf", overwrite=True)
+        self.assertIn("Pages: 2", self.run_op("word_count"))
+
+    def test_conversions(self):
+        self.run_op("pdf_to_text")
+        self.assertIn("Pear", (self.root / "sample.txt").read_text())
+        self.run_op("pdf_to_word")
+        self.assertIn("Apple", "\n".join(p.text for p in Document(self.root / "sample.docx").paragraphs))
+        self.run_op("pdf_to_markdown")
+        self.assertIn("Apple", (self.root / "sample.md").read_text(encoding="utf-8"))
+        self.run_op("markdown_to_pdf", name="sample.md", output_name="rendered.pdf")
+        (self.root / "long.txt").write_text("Long line of text.\n"*250 + "Last line.")
+        self.run_op("text_to_pdf", name="long.txt")
+        with pymupdf.open(self.root / "long.pdf") as doc:
+            self.assertGreater(len(doc), 1)
+            self.assertIn("Last line.", doc[-1].get_text())
+
+    def test_table_export(self):
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            for x in (60, 160, 260):
+                page.draw_line((x, 60), (x, 120))
+            for y in (60, 90, 120):
+                page.draw_line((60, y), (260, y))
+            for x, y, label in [(65, 80, "Fruit"), (165, 80, "Count"), (65, 110, "Pear"), (165, 110, "2")]:
+                page.insert_text((x, y), label)
+            doc.save(self.root / "table.pdf")
+        self.run_op("pdf_to_excel", name="table.pdf")
+        book = load_workbook(self.root / "table.xlsx")
+        self.assertEqual(list(book.active.values), [("Fruit", "Count"), ("Pear", "2")])
+        book.close()
+
+    def test_ai_inputs_and_chunking(self):
+        ask = self.agent._ask = Mock(return_value="summary")
+        for action, options in [
+            ("summarize", {"detail": "detailed"}), ("summarize_page", {"pages": 3}),
+            ("generate_notes", {}), ("compare_pdfs", {"source": "sample.pdf"}),
+            ("generate_questions", {"count": 4, "question_type": "mcq", "difficulty": "hard"})
+        ]:
+            self.assertEqual(self.run_op(action, **options), "summary")
+        self.assertIn("4 numbered hard mcq", ask.call_args.args[0])
+        self.assertEqual(ask.call_args_list[1].args[1], "Page 3\nPear")
+        ask.reset_mock()
+        self.agent._analyze("Summarize", "example "*9000 + "END")
+        self.assertTrue(any("END" in call.args[1] for call in ask.call_args_list))
+        self.assertTrue(all(len(call.args[1]) <= 6000 for call in ask.call_args_list))
