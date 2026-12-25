@@ -19,6 +19,80 @@ _NAMED_GROUP = re.compile(
 )
 
 
+def named_compare(command):
+    """Recognize an explicit comparison of two local PDF documents."""
+    match = re.fullmatch(
+        rf"\s*(?:please\s+)?compare\s+(?:the\s+)?(?:original\s+)?(?P<original>{_PDF_NAME})"
+        rf"\s+(?:with|against|and|to)\s+(?:the\s+)?(?:revised\s+)?(?P<revised>{_PDF_NAME})"
+        rf"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?"
+        r"(?:[.;,]\s*identify\s+(?:(?:additions|deletions|modifications|similarities|differences|and)\b[,\s]*)+)?"
+        r"[.!]?\s*", command, re.I,
+    )
+    if not match:
+        return None
+    return {"action": "compare_pdfs", "name": match["original"].strip("\"'"),
+            "source": match["revised"].strip("\"'"), "path": match["path"] or "Documents"}
+
+
+def explicit_input_location(command, filename):
+    """Resolve a folder stated immediately after this input filename."""
+    if not isinstance(filename, str) or not Path(filename).name:
+        return filename
+    if Path(filename).is_absolute() and filename.casefold() in command.casefold():
+        return filename
+    name = re.escape(Path(filename).name)
+    pattern = (
+        rf'''(?<![\w./\\-])(?P<quote>["']?)(?P<name>{name})(?P=quote)\s+(?:in|on|from)\s+'''
+        rf"(?:my\s+|the\s+)?(?P<folder>{_SHORTCUT}(?:[/\\][\w.-]*[\w-])*)"
+        r"(?=[.,;!?]?(?:\s|$))"
+    )
+    locations = {resolve_path(m["folder"]) / m["name"] for m in re.finditer(pattern, command, re.I)}
+    return str(locations.pop()) if len(locations) == 1 else filename
+
+
+def named_questions(command):
+    """Parse quiz settings independently of the model that generates the answers."""
+    match = re.fullmatch(
+        r"\s*(?:please\s+)?(?:generate|create|make)\s+(?:(?P<count>\d+)\s+)?"
+        r"(?:(?P<difficulty>easy|medium|hard)(?:-difficulty)?\s+)?"
+        r"(?:(?P<kind>multiple[- ]choice|mcq|short[- ]answer|descriptive|mixed)\s+)?"
+        r"questions?(?:\s+with\s+answers)?\s+from\s+"
+        rf"(?:pages?\s+(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)\s+of\s+)?"
+        rf"(?P<name>{_PDF_NAME})(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?"
+        r"[.!]?\s*", command, re.I,
+    )
+    if not match:
+        return None
+    kind = (match["kind"] or "mixed").lower().replace(" ", "-")
+    data = {
+        "action": "generate_questions", "name": match["name"].strip("\"'"),
+        "path": match["path"] or "Documents", "count": int(match["count"] or 5),
+        "difficulty": (match["difficulty"] or "medium").lower(),
+        "question_type": "mcq" if kind == "multiple-choice" else kind,
+    }
+    if match["pages"]:
+        data["pages"] = re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I)
+    return data
+
+
+def named_summary(command):
+    """Read an explicit page-summary request without delegating its operation or scope."""
+    match = re.fullmatch(
+        r"\s*(?:please\s+)?(?:(?:give\s+me\s+)?(?:a\s+)?(?:(?P<detail>detailed|concise)\s+)?"
+        r"summary\s+of|summarize)\s+(?:only\s+)?pages?\s+"
+        rf"(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)\s+(?:of|from)\s+(?P<name>{_PDF_NAME})"
+        rf"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?[.!]?\s*",
+        command, re.I,
+    )
+    if not match:
+        return None
+    return {
+        "action": "summarize_page", "detail": (match["detail"] or "concise").lower(),
+        "pages": re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I),
+        "name": match["name"].strip("\"'"), "path": match["path"] or "Documents",
+    }
+
+
 def named_extract(command):
     """Bind pages, source and output by their roles in an explicit extraction request."""
     match = re.fullmatch(
@@ -132,6 +206,16 @@ def integer(value, label, minimum, maximum):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f"{label} must be an integer from {minimum} to {maximum}.")
     return value
+
+
+def all_pages_requested(selection):
+    """Recognize whole-document scope for operations with an optional page filter."""
+    if isinstance(selection, str):
+        return selection.strip().casefold() in ("", "all", "all pages")
+    if isinstance(selection, list):
+        return not selection or (len(selection) == 1 and isinstance(selection[0], str)
+                                 and all_pages_requested(selection[0]))
+    return selection is None
 
 
 def pages(selection, count):

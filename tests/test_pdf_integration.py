@@ -15,6 +15,20 @@ from core.router import Router
 
 @unittest.skipUnless(os.getenv("TEST_OLLAMA"), "Set TEST_OLLAMA to exercise the local model")
 class RoutingTest(unittest.TestCase):
+    def test_detailed_summary_from_downloads(self):
+        command = "Give me a detailed summary of pages 2-3 of Guide.pdf in Downloads."
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            "agents.document_paths.SHORTCUTS", {"downloads": folder}
+        ):
+            with pymupdf.open() as doc:
+                for heading in ("Introduction", "Methods", "Results", "Conclusion"):
+                    doc.new_page().insert_text((50, 80), heading)
+                doc.save(Path(folder) / "Guide.pdf")
+            agent = PDFAgent()
+            with patch.object(agent, "_ask", return_value="Summary") as ask:
+                self.assertEqual(agent.safe_run(command), "Summary")
+                ask.assert_called_once_with("Write a detailed summary.", "Page 2\nMethods\n\nPage 3\nResults")
+
     def test_merge_save_destination(self):
         with tempfile.TemporaryDirectory() as folder:
             downloads = Path(folder) / "Downloads"

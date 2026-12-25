@@ -3,6 +3,7 @@ import json
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, SystemMessage
 from loguru import logger
+from agents.pdf_files import named_compare
 from config import OLLAMA_MODEL, OLLAMA_BASE_URL
 
 ROUTES = ("filesystem", "word", "pdf", "rag", "general")
@@ -29,6 +30,7 @@ Examples:
 "Remove page 2 from report.pdf" -> pdf
 "Find files named budget" -> filesystem
 "Find budget in report.pdf" -> pdf
+"Compare the original A.pdf with the revised B.pdf in Downloads" -> pdf
 "Search my notes for budget" -> rag
 "Add a heading to budget.docx" -> word
 "Convert budget.docx to PDF" -> pdf
@@ -49,6 +51,9 @@ class Router:
         logger.info("Router initialised.")
 
     def route(self,command:str)->str:
+        if named_compare(command):
+            logger.info("Router decision for explicit PDF comparison: pdf")
+            return "pdf"
         messages = [
             SystemMessage(content=ROUTER_PROMPT),
             HumanMessage(content=command)

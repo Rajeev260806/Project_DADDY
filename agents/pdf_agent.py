@@ -12,8 +12,9 @@ from loguru import logger
 
 from agents.base_agent import BaseAgent
 from agents.pdf_conversions import PDFConversions
-from agents.pdf_files import (flag, input_file, integer, named_extract, named_insert, named_split, output_file, pages,
-                             readable_page, split_selections, staged_outputs)
+from agents.pdf_files import (all_pages_requested, explicit_input_location, flag, input_file, integer, named_compare, named_extract, named_insert,
+                             named_questions, named_split, named_summary, output_file, pages, readable_page, split_selections,
+                             staged_outputs)
 from config import OLLAMA_BASE_URL, OLLAMA_MODEL
 
 
@@ -55,6 +56,7 @@ For a merge, omit output_path unless the user specifies a destination. Example:
 Use 1-based pages: an integer, "1-3,5", or a list. position is the page BEFORE which to
 insert; use "end" to append. For split use ranges:["1-3","4-6"] for two files.
 For "the rest" or "remaining pages", use the literal "remaining" as one range.
+For questions and notes, omit pages unless the user specifies a page or range.
 Example: ranges:["1-2","remaining"], output_names:["Intro.pdf","Body.pdf"].
 Reports may be saved as .txt or .md using output_name.
 For "summarize my PDF", use summarize and omit pages. Use summarize_page only when the
@@ -91,9 +93,10 @@ class PDFAgent(PDFConversions, BaseAgent):
         self.llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
 
     def parse_command(self, command: str) -> dict:
-        explicit = named_extract(command) or named_split(command) or named_insert(command)
-        if explicit:
-            return explicit
+        for parser in (named_questions, named_compare, named_summary, named_extract, named_split, named_insert):
+            explicit = parser(command)
+            if explicit:
+                return explicit
         # Small models can drop a directory or corrupt JSON backslash escapes.
         # Give explicit full paths reversible filenames before asking for intent.
         paths = {}
@@ -135,6 +138,13 @@ class PDFAgent(PDFConversions, BaseAgent):
         for field in ("files", "output_names"):
             if isinstance(data.get(field), list):
                 data[field] = [paths.get(v, v) if isinstance(v, str) else v for v in data[field]]
+        input_clause = re.split(r"\b(?:save(?:\s+(?:it|the result))?\s+(?:as|to)|save\s+the\s+summary\s+as)\b",
+                                command, maxsplit=1, flags=re.I)[0]
+        for field in ("name", "source"):
+            if field in data:
+                data[field] = explicit_input_location(input_clause, data[field])
+        if isinstance(data.get("files"), list):
+            data["files"] = [explicit_input_location(input_clause, name) for name in data["files"]]
         return data
 
     def handle(self, command: str) -> str:
@@ -143,9 +153,7 @@ class PDFAgent(PDFConversions, BaseAgent):
         if action in ("summarize", "summarize_page"):
             # Both parser labels mean summary; the supplied selection determines its scope.
             selection = data.get("pages")
-            if selection in (None, "", []) or (
-                isinstance(selection, str) and selection.strip().lower() in ("all", "all pages")
-            ):
+            if all_pages_requested(selection):
                 action = "summarize"
             else:
                 action = "summarize_page"
@@ -157,7 +165,7 @@ class PDFAgent(PDFConversions, BaseAgent):
     def _texts(self, data, selection=None):
         source = input_file(data)
         with pymupdf.open(source) as doc:
-            indices = range(len(doc)) if selection is None else pages(selection, len(doc))
+            indices = range(len(doc)) if all_pages_requested(selection) else pages(selection, len(doc))
             result = []
             for index in indices:
                 with readable_page(doc[index]) as page:
@@ -325,7 +333,7 @@ class PDFAgent(PDFConversions, BaseAgent):
 
     @text_report
     def summarize_page(self, data: dict) -> str:
-        if data.get("pages") is None:
+        if all_pages_requested(data.get("pages")):
             raise ValueError("Specify the pages to summarize.")
         return self._summary(data, data["pages"])
 

@@ -9,6 +9,7 @@ from docx import Document
 from openpyxl import load_workbook
 
 from agents.pdf_agent import PDFAgent
+from core.router import Router
 
 
 class PDFOperationsTest(unittest.TestCase):
@@ -27,6 +28,63 @@ class PDFOperationsTest(unittest.TestCase):
 
     def run_op(self, action, **kwargs):
         return getattr(self.agent, action)({**self.data, **kwargs})
+
+    def test_questions_with_optional_page_filter(self):
+        self.agent._ask = Mock(return_value="Quiz")
+        options = {"count": 5, "difficulty": "easy", "question_type": "mcq"}
+        for selection in (None, "", "  ", [], [""], "all pages", "2"):
+            with self.subTest(selection=selection):
+                self.assertEqual(self.run_op("generate_questions", pages=selection, **options), "Quiz")
+                task, evidence = self.agent._ask.call_args.args
+                self.assertIn("5 numbered easy mcq questions with answers", task)
+                expected = "Page 2\nAPPLE" if selection == "2" else "Page 1\nApple\n\nPage 2\nAPPLE\n\nPage 3\nPear"
+                self.assertEqual(evidence, expected)
+        with self.assertRaises(ValueError):
+            self.run_op("generate_questions", pages="1,", **options)
+
+    def test_repeated_hard_quiz_uses_only_requested_pages(self):
+        self.source.rename(self.root / "Guide.pdf")
+        self.agent.llm = Mock()
+        self.agent._ask = Mock(return_value="Quiz")
+        prefix = "Generate 5 hard multiple-choice questions with answers from "
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            for scope in ("", "", "", "pages 1,3 of "):
+                self.assertEqual(self.agent.safe_run(prefix + scope + "Guide.pdf in Downloads"), "Quiz")
+                task, evidence = self.agent._ask.call_args.args
+                self.assertIn("5 numbered hard mcq questions with answers", task)
+                expected = "Page 1\nApple\n\nPage 3\nPear" if scope else "Page 1\nApple\n\nPage 2\nAPPLE\n\nPage 3\nPear"
+                self.assertEqual(evidence, expected)
+        self.agent.llm.bind.assert_not_called()
+
+    def test_compare_original_and_revised_routes_to_pdf(self):
+        command = ("Compare the original Guide.pdf with the revised GuideRevised.pdf in Downloads. "
+                   "Identify additions, deletions, modifications, and similarities.")
+        for filename, version in [("Guide.pdf", "First edition"), ("GuideRevised.pdf", "Second edition")]:
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((60, 80), f"Guide\n{version}")
+                doc.save(self.root / filename)
+        router = Router()
+        router.llm = Mock()
+        self.assertEqual(router.route(command), "pdf")
+        router.llm.invoke.assert_not_called()
+        self.agent._ask = Mock(return_value="Comparison")
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(self.agent.safe_run(command), "Comparison")
+        evidence = self.agent._ask.call_args.args[1]
+        self.assertIn("Shared material:", evidence)
+        self.assertIn("original:\nFirst edition\nRevised:\nSecond edition", evidence)
+
+    def test_summary_respects_stated_downloads(self):
+        self.source.rename(self.root / "Guide.pdf")
+        command = "Could you provide a detailed summary of pages 2-3 of Guide.pdf in Downloads?"
+        self.agent.llm = Mock()
+        self.agent.llm.bind.return_value.invoke.return_value.content = (
+            '{"action":"summarize_page","pages":"2-3","detail":"detailed","name":"Guide.pdf","path":"Documents"}'
+        )
+        self.agent._ask = Mock(return_value="Summary")
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(self.agent.safe_run(command), "Summary")
+        self.agent._ask.assert_called_once_with("Write a detailed summary.", "Page 2\nAPPLE\n\nPage 3\nPear")
 
     def test_insert_from_shared_folder(self):
         self.source.rename(self.root / "Guide.pdf")
