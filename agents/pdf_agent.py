@@ -12,7 +12,7 @@ from loguru import logger
 
 from agents.base_agent import BaseAgent
 from agents.pdf_conversions import PDFConversions
-from agents.pdf_files import (flag, input_file, integer, named_split, output_file, pages,
+from agents.pdf_files import (flag, input_file, integer, named_extract, named_insert, named_split, output_file, pages,
                              readable_page, split_selections, staged_outputs)
 from config import OLLAMA_BASE_URL, OLLAMA_MODEL
 
@@ -47,6 +47,7 @@ PDF_PROMPT = """Parse one PDF command. Return only a JSON object with action and
 Copy filenames, paths, search text and page order verbatim. Never invent a missing input.
 path is the input folder (default Documents); absolute filenames and Desktop, Documents,
 Downloads and Home shortcuts are supported. output_path is the destination folder;
+If both files are in a stated folder, set path to that folder for both input filenames.
 output_name is the filename. Only set overwrite:true on an explicit overwrite request.
 For a merge, omit output_path unless the user specifies a destination. Example:
 "Merge A.pdf and B.pdf from Downloads. Save as Book.pdf on Desktop" ->
@@ -90,9 +91,9 @@ class PDFAgent(PDFConversions, BaseAgent):
         self.llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
 
     def parse_command(self, command: str) -> dict:
-        explicit_split = named_split(command)
-        if explicit_split:
-            return explicit_split
+        explicit = named_extract(command) or named_split(command) or named_insert(command)
+        if explicit:
+            return explicit
         # Small models can drop a directory or corrupt JSON backslash escapes.
         # Give explicit full paths reversible filenames before asking for intent.
         paths = {}

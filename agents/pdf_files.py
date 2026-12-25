@@ -11,10 +11,64 @@ from agents.document_paths import resolve_path
 _PDF_NAME = r'''(?:"[^"]+\.pdf"|'[^']+\.pdf'|[\w.-]+\.pdf)'''
 _REMAINDER = r"(?:the\s+)?(?:rest(?:\s+of\s+the\s+pages)?|remainder|remaining(?:\s+pages)?)"
 _PAGE_RANGE = r"\d+(?:\s*[-–]\s*\d+)?"
+_PAGE_SEPARATOR = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+)"
+_SHORTCUT = r"(?:Downloads|Documents|Desktop|Home)"
 _NAMED_GROUP = re.compile(
     rf"(?:(?:pages?\s+)?(?P<pages>{_PAGE_RANGE}(?:\s*,\s*{_PAGE_RANGE})*)|(?P<rest>{_REMAINDER}))"
     rf"\s+as\s+(?P<name>{_PDF_NAME})", re.I,
 )
+
+
+def named_extract(command):
+    """Bind pages, source and output by their roles in an explicit extraction request."""
+    match = re.fullmatch(
+        rf"\s*(?:please\s+)?extract\s+pages?\s+(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)"
+        r"(?:\s*,?\s+in\s+that\s+order)?\s*,?\s+from\s+"
+        rf"(?P<name>{_PDF_NAME})(?:\s+(?:in|on)\s+(?:my\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?"
+        rf"\s+(?:into|as|and\s+save\s+(?:(?:the\s+result|it)\s+)?as)\s+(?P<output>{_PDF_NAME})"
+        rf"(?:\s+(?:in|on)\s+(?:my\s+)?(?P<destination>{_SHORTCUT})(?:\s+folder)?)?\s*[.!]?\s*",
+        command, re.I,
+    )
+    if not match:
+        return None
+    data = {
+        "action": "extract_pages",
+        "pages": re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I),
+        "name": match["name"].strip("\"'"),
+        "path": match["path"] or "Documents",
+        "output_name": match["output"].strip("\"'"),
+    }
+    if match["destination"]:
+        data["output_path"] = match["destination"]
+    return data
+
+
+def named_insert(command):
+    """Read the donor, insertion point, and shared input folder from an explicit request."""
+    match = re.fullmatch(
+        rf"\s*(?:please\s+)?insert\s+pages?\s+(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)"
+        rf"\s+(?:of|from)\s+(?P<source>{_PDF_NAME})\s+(?P<side>before|after)\s+page\s+(?P<anchor>[1-9]\d*)"
+        rf"\s+of\s+(?P<name>{_PDF_NAME})[.,;]?\s+both\s+(?:files|PDFs)\s+are\s+(?:in|on)\s+"
+        rf"(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?"
+        rf"(?:[.,;]?\s+(?:and\s+)?save\s+(?:the\s+result\s+)?as\s+(?P<output>{_PDF_NAME})"
+        rf"(?:\s+(?:in|on)\s+(?:my\s+)?(?P<destination>{_SHORTCUT}))?)?[.!]?\s*",
+        command, re.I,
+    )
+    if not match:
+        return None
+    position = int(match["anchor"])
+    if match["side"].lower() == "after":
+        position += 1
+    data = {
+        "action": "insert_pages", "name": match["name"].strip("\"'"),
+        "source": match["source"].strip("\"'"), "path": match["path"],
+        "pages": re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I), "position": position,
+    }
+    if match["output"]:
+        data["output_name"] = match["output"].strip("\"'")
+    if match["destination"]:
+        data["output_path"] = match["destination"]
+    return data
 
 
 def named_split(command):

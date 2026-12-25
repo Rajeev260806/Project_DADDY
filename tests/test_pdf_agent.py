@@ -28,6 +28,37 @@ class PDFOperationsTest(unittest.TestCase):
     def run_op(self, action, **kwargs):
         return getattr(self.agent, action)({**self.data, **kwargs})
 
+    def test_insert_from_shared_folder(self):
+        self.source.rename(self.root / "Guide.pdf")
+        with pymupdf.open() as appendix:
+            for title in ("Appendix one", "Appendix two"):
+                appendix.new_page().insert_text((60, 80), title)
+            appendix.save(self.root / "Appendix.pdf")
+        command = ("Insert page 2 of Appendix.pdf before page 3 of Guide.pdf. "
+                   "Both files are in Downloads. Save as Inserted.pdf.")
+        target = self.root / "Inserted.pdf"
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(self.agent.safe_run(command), f"Saved {target}")
+        with pymupdf.open(target) as doc:
+            self.assertEqual([p.get_text().strip() for p in doc], ["Apple", "APPLE", "Appendix two", "Pear"])
+
+    def test_extract_pages_with_named_output(self):
+        source = self.root / "Guide.pdf"
+        with pymupdf.open() as doc:
+            for number in range(1, 5):
+                doc.new_page().insert_text((60, 80), f"Original page {number}")
+            doc.save(source)
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            for phrase in ("into", "as", "and save the result as"):
+                with self.subTest(phrase=phrase):
+                    output = self.root / "Excerpt.pdf"
+                    command = f"Extract pages 4 and 2, in that order, from Guide.pdf in Downloads {phrase} Excerpt.pdf."
+                    self.assertEqual(self.agent.safe_run(command), f"Saved {output}")
+                    with pymupdf.open(output) as doc:
+                        self.assertEqual([p.get_text().strip() for p in doc], ["Original page 4", "Original page 2"])
+                    self.assertIn("Output already exists", self.agent.safe_run(command))
+                    output.unlink()
+
     def test_named_split_remaining_from_downloads(self):
         self.source.rename(self.root / "Guide.pdf")
         self.agent.llm = Mock(side_effect=AssertionError("Explicit splits need no LLM"))
