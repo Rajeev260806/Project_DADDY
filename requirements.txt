@@ -1,0 +1,31 @@
+# Assistant, configuration, and logging
+httpx
+langchain-core
+langchain-ollama
+loguru
+python-dotenv
+rich
+
+# Microphone input, transcription, and speech output
+faster-whisper
+numpy
+pyttsx3
+sounddevice
+
+# Document processing, embeddings, and storage
+chromadb
+pypdf
+python-docx
+sentence-transformers
+
+# System tray and icon generation
+Pillow
+pystray
+playwright
+
+# PDF analysis and conversion
+PyMuPDF>=2.3
+pdf2docx
+openpyxl
+markdown-it-py
+pymupdf4llm

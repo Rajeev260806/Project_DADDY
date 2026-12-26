@@ -1,62 +1,69 @@
+import json
+
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, SystemMessage
 from loguru import logger
+from agents.pdf_files import explicit_pdf_command
 from config import OLLAMA_MODEL, OLLAMA_BASE_URL
 
-ROUTER_PROMPT = """You are a command router for a personal AI assistant.
-Read the user's command and decide which agent should handle it.
+ROUTES = ("filesystem", "word", "pdf", "rag", "general")
 
-Reply with ONLY one of these exact words — nothing else:
+ROUTER_PROMPT = """Select the agent that will execute the user's request locally.
+Return its label as a JSON string. Classify by intent and scope.
 
-filesystem  → create, delete, move, rename, list, find files or folders (NOT Word files)
-word        → anything about a .docx or Word document
-rag         → anything about the user's personal knowledge base, notes, or documents
-              includes: index documents, answer from notes, what do my docs say, search my files
-general     → everything else (questions, conversation, calculations, definitions etc.)
+filesystem: Work on files and folders themselves: locate by filename or extension,
+list, rename, move, delete, inspect size/date, or create/read plain text files.
+word: Create, read, summarize, count words, edit paragraphs, headings, tables,
+text or fonts inside a Word document. An unspecified "my document" edit goes here.
+pdf: Read, count or search text inside a PDF; merge or split PDFs, extract or insert pages; summarize, compare, make notes or quiz questions from
+PDFs. Export PDFs to Word, Excel, Markdown or plain text, and convert Markdown to PDF.
+The requested output filename and save folder are arguments to that operation.
+rag: Index, clear or inspect the knowledge base, query personal notes by topic,
+or summarize an indexed document. Explicit knowledge-base scope takes priority.
+general: Conversation, general questions, explanations and how-to advice.
 
 Examples:
-"create a folder called Projects on Desktop"          → filesystem
-"delete all PDFs in Downloads"                        → filesystem
-"find files starting with report in Documents"        → filesystem
-"create a new Word document called report"            → word
-"summarize my essay.docx on Desktop"                  → word
-"add a paragraph to report.docx"                      → word
-"count words in my document"                          → word
-"replace old with new in report.docx"                 → word
-"add a heading called Introduction to my document"    → word
-"delete paragraphs containing llama in report.docx"   → word
-"index my documents"                                  → rag
-"what does my knowledge base say about Python"        → rag
-"search my notes for machine learning"                → rag
-"what did I write about neural networks"              → rag
-"summarize my notes file"                             → rag
-"according to my documents what is RAG"               → rag
-"how many documents are indexed"                      → rag
-"clear my knowledge base"                             → rag
-"what is machine learning"                            → general
-"tell me a joke"                                      → general
-"what is 25 times 48"                                 → general
+"Remove report.pdf from Downloads" -> filesystem
+"Merge A.pdf and B.pdf and save as Book.pdf on Desktop" -> pdf
+"Extract all the text from notes.pdf in Downloads" -> pdf
+"Extract page 2 from report.pdf" -> pdf
+"Find files named budget" -> filesystem
+"Find budget in report.pdf" -> pdf
+"Compare the original A.pdf with the revised B.pdf in Downloads" -> pdf
+"Search my notes for budget" -> rag
+"Add a heading to budget.docx" -> word
+"Convert report.md to PDF" -> pdf
+"Summarize the indexed budget.pdf in my knowledge base" -> rag
+"Make study notes from budget.pdf" -> pdf
+"What is a PDF?" -> general
 """
+
 
 class Router:
     def __init__(self):
         self.llm = ChatOllama(
             model=OLLAMA_MODEL,
             base_url=OLLAMA_BASE_URL,
-            temperature=0,     
+            temperature=0,
+            format={"type": "string", "enum": list(ROUTES)},
         )
         logger.info("Router initialised.")
 
     def route(self,command:str)->str:
+        if explicit_pdf_command(command):
+            logger.info("Router decision for explicit PDF command: pdf")
+            return "pdf"
         messages = [
             SystemMessage(content=ROUTER_PROMPT),
             HumanMessage(content=command)
         ]
         response = self.llm.invoke(messages)
-        decision = response.content.strip().lower()
-
-        if decision not in ["filesystem","general","word","rag"]:
-            logger.warning(f"Router got unexpected decision: '{decision}' — defaulting to general")
+        try:
+            decision = json.loads(response.content)
+        except (TypeError, ValueError):
+            decision = None
+        if decision not in ROUTES:
+            logger.warning("Router returned an invalid agent label; defaulting to general")
             decision = "general"
 
         logger.info(f"Router decision for '{command[:50]}': {decision}")

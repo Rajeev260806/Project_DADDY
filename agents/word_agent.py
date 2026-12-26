@@ -5,15 +5,9 @@ from docx.shared import Pt
 from loguru import logger
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, SystemMessage
+from agents.document_paths import resolve_path
 from agents.base_agent import BaseAgent
 from config import OLLAMA_MODEL, OLLAMA_BASE_URL
-
-SHORTCUTS = {
-    "desktop":   str(Path.home() / "Desktop"),
-    "documents": str(Path.home() / "Documents"),
-    "downloads": str(Path.home() / "Downloads"),
-    "home":      str(Path.home()),
-}
 
 WORD_AGENT_PROMPT = """You are a Microsoft Word command parser.
 The user will give a plain English command about a Word document.
@@ -57,6 +51,7 @@ Rules:
 - style options: Normal, Heading1, Heading2, Quote, ListBullet
 - heading level 1 is biggest, level 3 is smallest
 - Respond ONLY with JSON. Nothing else.
+Copy the requested document name and text exactly. Use read for the original text, summarize for an overview, and word_count for statistics.
 """
 
 class WordAgent(BaseAgent):
@@ -69,25 +64,14 @@ class WordAgent(BaseAgent):
             temperature=0
         )
 
-    def resolve_path(self, folder: str) -> Path:
-        folder = folder.strip()
-        for alias, full_path in SHORTCUTS.items():
-            if folder.lower().startswith(alias):
-                remainder = folder[len(alias):].lstrip("/\\")
-                if remainder:
-                    return Path(full_path) / remainder
-                return Path(full_path)
-        p = Path(folder)
-        if p.is_absolute():
-            return p
-        return Path.home() / folder
-    
+    resolve_path = staticmethod(resolve_path)
+
     def parse_command(self, command: str) -> dict:
         messages = [
             SystemMessage(content=WORD_AGENT_PROMPT),
             HumanMessage(content=command)
         ]
-        response = self.llm.invoke(messages)
+        response = self.llm.bind(format="json").invoke(messages)
         raw = response.content.strip()
         if raw.startswith("```"):
             lines = raw.split("\n")

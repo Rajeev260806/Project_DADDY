@@ -40,6 +40,7 @@ Question patterns that map to answer:
 Rules:
 - Respond ONLY with JSON. Nothing else.
 - question and query fields should be the core topic — clean and concise
+Use search for a list of relevant passages and answer for a synthesized response. Use status for counts and clear only for an explicit request to clear the index.
 """
 
 ANSWER_PROMPT = """You are daddy, a helpful personal AI assistant.
@@ -73,7 +74,7 @@ class RAGAgent(BaseAgent):
             SystemMessage(content=RAG_AGENT_PROMPT),
             HumanMessage(content=command)
         ]
-        response = self.llm.invoke(messages)
+        response = self.llm.bind(format="json").invoke(messages)
         raw = response.content.strip()
         if raw.startswith("```"):
             lines = raw.split("\n")
