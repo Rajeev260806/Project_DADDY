@@ -25,6 +25,11 @@
 
 ## Features
 
+Type or say **“Help me with Word”** to see every Word operation with a description
+and an example command. Help is available for PDF, file system, knowledge base
+(RAG), and general chat as well. Say **“Help”** for the agent list or
+**“List all commands”** for the complete reference.
+
 - **100% Local & Private** — Nothing leaves your computer. No API keys needed.
 - **Wake Word Detection** — Say *"Hey Daddy"* to activate Daddy hands-free.
 - **Three Input Modes** — Wake word, voice, or text — switch anytime.

@@ -18,6 +18,7 @@ from agents.filesystem_agent import FileSystemAgent
 from agents.pdf_agent import PDFAgent
 from agents.word_agent import WordAgent
 from core.router import Router
+from core.agent_help import help_text
 from config import ASSISTANT_NAME
 
 logger.remove()
@@ -49,6 +50,15 @@ def processCommand(user_input: str,llm: LLMCore,memory: ConversationMemory,persi
         message = "DADDY could not reach Ollama. Start Ollama or check OLLAMA_BASE_URL, then try again."
         console.print(message)
         speech_output.speak(message)
+        return
+    if agent == "help" or agent.startswith("help:"):
+        result = help_text(agent)
+        memory.add_user_message(user_input)
+        memory.add_agent_message(result)
+        persistent.addConversation("user", user_input)
+        persistent.addConversation("agent", result)
+        console.print(result, markup=False)
+        speech_output.speak(result)
         return
     console.print(f"[dim]→ Routing to: {agent}[/dim]")
 

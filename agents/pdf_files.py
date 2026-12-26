@@ -44,6 +44,7 @@ def named_pdf_export(command):
 
 
 def explicit_pdf_command(command):
+    command = re.sub(r"^\s*(?:please\s+)?help\s+me\s+(?:to\s+)?(?=\w)", "", command, flags=re.I)
     # Reject former commands before a model can reinterpret a page edit as a file deletion.
     if re.search(r"\bpdf\b", command, re.I) and re.match(
         r"\s*(?:please\s+)?(?:remove|delete|reorder|rearrange|duplicate)\s+"
