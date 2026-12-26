@@ -30,7 +30,7 @@
 - **Three Input Modes** — Wake word, voice, or text — switch anytime.
 - **File System Control** — Create, delete, move, rename, find files and folders using natural language.
 - **Word Document Agent** — Create, read, edit, summarize `.docx` files without opening Word.
-- **PDF Agent** — Read and search PDFs, rearrange pages, compare documents, generate study material, and convert between PDF, Word, Excel, text, and Markdown.
+- **PDF Agent** — Read and search PDFs, merge or split documents, extract or insert pages, compare documents, generate study material, and export PDFs to Word, Excel, text, or Markdown and convert Markdown to PDF.
 - **RAG Knowledge Base** — Index your personal PDFs, Word files, and notes. Ask questions from them.
 - **Persistent Memory** — Daddy remembers conversations, preferences, and tasks across sessions.
 - **Smart Summarization** — Old conversations automatically summarized to save space.
@@ -41,15 +41,14 @@
 ### Working with PDFs
 
 Try “Extract pages 2–4 from report.pdf in Downloads and save them as excerpt.pdf on Desktop,”
-“Compare original.pdf with revised.pdf,” or “Convert the Revenue worksheet in budget.xlsx
-to a landscape PDF scaled to fit one page.” Page numbers start at 1. The default input folder
+“Compare original.pdf with revised.pdf,” or “Convert notes.md in Downloads
+to a PDF named Notes.pdf.” Page numbers start at 1. The default input folder
 is Documents. Outputs go beside the input unless you specify a destination.
 Edits create a separate file by default. To replace the source, explicitly request an overwrite.
 
-Word-to-PDF and Excel-to-PDF use the installed Microsoft Word and Excel desktop applications
-on Windows. For scanned pages, install Tesseract English language data and set
+For scanned pages, install Tesseract English language data and set
 `TESSDATA_PREFIX` to the `tessdata` directory if automatic discovery fails.
-Converted layouts and table boundaries depend on the source document. Text and Markdown
+Converted layouts and table boundaries depend on the source document. Markdown
 inputs use UTF-8.
 
 ---

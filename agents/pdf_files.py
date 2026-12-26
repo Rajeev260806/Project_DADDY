@@ -19,6 +19,48 @@ _NAMED_GROUP = re.compile(
 )
 
 
+def named_pdf_export(command):
+    extension = r"(?:xlsx|docx|md|txt)"
+    match = re.fullmatch(
+        rf"\s*(?:please\s+)?(?:convert|extract\s+(?:the\s+)?tables?\s+from)\s+(?P<name>{_PDF_NAME})"
+        rf"(?:\s+(?:in|on|from)\s+(?:my\s+)?(?P<path>{_SHORTCUT}))?"
+        r"\s+(?:into|to)\s+(?:an?\s+)?(?:editable\s+)?(?:Microsoft\s+)?"
+        r"(?P<format>Excel|Word|Markdown|(?:plain\s+)?text)(?:\s+(?:workbook|spreadsheet|document|file))?"
+        r"(?:\s+(?:named|called|as|and\s+save\s+(?:(?:it|the\s+result)\s+)?as)\s+"
+        rf'''(?P<output>"[^"]+\.{extension}"|'[^']+\.{extension}'|[\w.-]+\.{extension}))?'''
+        rf"(?:\s+(?:in|on)\s+(?:my\s+)?(?P<destination>{_SHORTCUT}))?[.!]?\s*",
+        command, re.I,
+    )
+    if not match:
+        return None
+    target_format = match["format"].lower().split()[-1]
+    action = f"pdf_to_{target_format}"
+    data = {"action": action, "name": match["name"].strip("\"'"), "path": match["path"] or "Documents"}
+    if match["output"]:
+        data["output_name"] = match["output"].strip("\"'")
+    if match["destination"]:
+        data["output_path"] = match["destination"]
+    return data
+
+
+def explicit_pdf_command(command):
+    # Reject former commands before a model can reinterpret a page edit as a file deletion.
+    if re.search(r"\bpdf\b", command, re.I) and re.match(
+        r"\s*(?:please\s+)?(?:remove|delete|reorder|rearrange|duplicate)\s+"
+        r"(?:the\s+)?(?:specified\s+|selected\s+)?pages?\b(?![.\w])", command, re.I
+    ):
+        return {"action": "unsupported"}
+    if re.match(r"\s*(?:please\s+)?(?:convert|export)\s+"
+                r"(?:(?!\.pdf\b).)*?(?:\.(?:docx|xlsx|txt)\b|\b(?:word document|excel workbook|text file)\b)"
+                r".*?\b(?:to|into|as)\s+(?:an?\s+)?(?:pdf\b|[^.!?]*?\.pdf\b)", command, re.I):
+        return {"action": "unsupported"}
+    for parser in (named_pdf_export, named_questions, named_compare, named_summary, named_extract, named_split, named_insert):
+        data = parser(command)
+        if data:
+            return data
+    return None
+
+
 def named_compare(command):
     """Recognize an explicit comparison of two local PDF documents."""
     match = re.fullmatch(

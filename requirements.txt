@@ -1,4 +1,5 @@
 # Assistant, configuration, and logging
+httpx
 langchain-core
 langchain-ollama
 loguru
@@ -22,10 +23,9 @@ Pillow
 pystray
 playwright
 
-# PDF analysis, conversion, and Office automation
+# PDF analysis and conversion
 PyMuPDF>=2.3
 pdf2docx
 openpyxl
 markdown-it-py
-pywin32; sys_platform == "win32"
 pymupdf4llm

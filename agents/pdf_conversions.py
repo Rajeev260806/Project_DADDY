@@ -1,12 +1,11 @@
 """Deterministic converters used by PDFAgent."""
 from contextlib import contextmanager
-from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pymupdf
 
-from agents.pdf_files import flag, input_file, integer, output_file, readable_page, staged_outputs
+from agents.pdf_files import flag, input_file, output_file, readable_page, staged_outputs
 
 
 @contextmanager
@@ -36,29 +35,6 @@ def searchable(source):
             path = Path(folder) / "searchable.pdf"
             copy.save(path)
             yield path
-
-
-@contextmanager
-def office(application):
-    try:
-        import pythoncom
-        from win32com.client import DispatchEx
-    except ImportError as exc:
-        raise ValueError("Office conversion requires Windows, pywin32 and Microsoft " + application + ".") from exc
-    pythoncom.CoInitialize()
-    try:
-        try:
-            app = DispatchEx(application + ".Application")
-        except Exception as exc:
-            raise ValueError(f"Could not start Microsoft {application}. Check that its desktop app is installed.") from exc
-        try:
-            app.DisplayAlerts = 0
-            app.AutomationSecurity = 3  # Disable macros in documents opened by this instance.
-            yield app
-        finally:
-            app.Quit()
-    finally:
-        pythoncom.CoUninitialize()
 
 
 def render_html(html, temp):
@@ -122,61 +98,6 @@ class PDFConversions:
         with conversion(data, ".pdf", ".md") as (source, temp, target), searchable(source) as path:
             markdown = pymupdf4llm.to_markdown(str(path), show_progress=False)
             temp.write_text(markdown.rstrip() + "\n", encoding="utf-8")
-        return f"Saved {target}"
-
-    def word_to_pdf(self, data: dict) -> str:
-        with conversion(data, ".docx", ".pdf") as (source, temp, target), office("Word") as word:
-            doc = word.Documents.Open(str(source.resolve()), ReadOnly=True, AddToRecentFiles=False)
-            try:
-                doc.ExportAsFixedFormat(str(temp.resolve()), 17)
-            finally:
-                doc.Close(False)
-        return f"Saved {target}"
-
-    def excel_to_pdf(self, data: dict) -> str:
-        names = data.get("worksheets")
-        if names is not None and (not isinstance(names, list) or not names or
-                                  not all(isinstance(n, str) for n in names) or len(names) != len(set(names))):
-            raise ValueError("Supply a list of distinct worksheet names.")
-        orientation = data.get("orientation")
-        if orientation not in (None, "portrait", "landscape"):
-            raise ValueError("Choose portrait or landscape.")
-        scale = data.get("scale")
-        if scale not in (None, "fit-page", "fit-width"):
-            integer(scale, "Scale percent", 10, 400)
-        with conversion(data, ".xlsx", ".pdf") as (source, temp, target), office("Excel") as excel:
-            book = excel.Workbooks.Open(str(source.resolve()), UpdateLinks=0, ReadOnly=True)
-            try:
-                sheets = {s.Name: s for s in book.Worksheets}
-                selected = names if names is not None else [n for n, s in sheets.items() if s.Visible == -1]
-                if not selected or any(n not in sheets for n in selected):
-                    raise ValueError("Select worksheets from: " + ", ".join(sheets))
-                with pymupdf.open() as output, TemporaryDirectory() as folder:
-                    for i, name in enumerate(selected):
-                        sheet = sheets[name]
-                        sheet.Visible = -1
-                        setup = sheet.PageSetup
-                        if orientation:
-                            setup.Orientation = 1 if orientation == "portrait" else 2
-                        if isinstance(scale, int):
-                            setup.Zoom = scale
-                        elif scale:
-                            setup.Zoom = False
-                            setup.FitToPagesWide = 1
-                            setup.FitToPagesTall = 1 if scale == "fit-page" else False
-                        part = Path(folder) / f"{i}.pdf"
-                        sheet.ExportAsFixedFormat(0, str(part))
-                        with pymupdf.open(part) as rendered:
-                            output.insert_pdf(rendered)
-                    output.save(temp)
-            finally:
-                book.Close(False)
-        return f"Saved {target}"
-
-    def text_to_pdf(self, data: dict) -> str:
-        with conversion(data, ".txt", ".pdf") as (source, temp, target):
-            lines = source.read_text(encoding="utf-8-sig").expandtabs().splitlines()
-            render_html("<body>" + "<br>".join(escape(line) for line in lines) + "</body>", temp)
         return f"Saved {target}"
 
     def markdown_to_pdf(self, data: dict) -> str:

@@ -2,6 +2,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 from loguru import logger
+from httpx import ConnectError, ConnectTimeout
 import sys
 import os
 
@@ -42,7 +43,13 @@ def graceful_shutdown(persistent: PersistentMemory, speech_output: SpeechOutput)
         logger.error(f"Shutdown error: {e}")
 
 def processCommand(user_input: str,llm: LLMCore,memory: ConversationMemory,persistent:PersistentMemory,router: Router,fs_agent: FileSystemAgent,word_agent:WordAgent,rag_agent:RAGAgent,speech_output: SpeechOutput, pdf_agent: PDFAgent):
-    agent = router.route(user_input)
+    try:
+        agent = router.route(user_input)
+    except (ConnectionError, ConnectError, ConnectTimeout):
+        message = "DADDY could not reach Ollama. Start Ollama or check OLLAMA_BASE_URL, then try again."
+        console.print(message)
+        speech_output.speak(message)
+        return
     console.print(f"[dim]→ Routing to: {agent}[/dim]")
 
     persistent.extract_and_save_preference(user_input)

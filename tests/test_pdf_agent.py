@@ -29,6 +29,35 @@ class PDFOperationsTest(unittest.TestCase):
     def run_op(self, action, **kwargs):
         return getattr(self.agent, action)({**self.data, **kwargs})
 
+    def test_unsupported_pdf_requests_stop_before_file_operations(self):
+        router = Router()
+        router.llm = self.agent.llm = Mock()
+        for command in (
+            "Delete pages 2-3 from sample.pdf and save as Short.pdf.",
+            "Reorder the pages of sample.pdf to 3, 2, 1.",
+            "Duplicate page 1 of sample.pdf.",
+            "Convert Letter.docx in Downloads to a PDF named FromWord.pdf.",
+            "Convert Budget.xlsx in Downloads to a PDF named FromExcel.pdf.",
+            "Convert Notes.txt in Downloads to a PDF named FromText.pdf.",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(router.route(command), "pdf")
+                self.assertIn("supported PDF operation", self.agent.safe_run(command))
+        self.assertEqual(self.agent.llm.mock_calls, [])
+
+    def test_pdf_to_word_without_ollama(self):
+        self.source.rename(self.root / "Tables.pdf")
+        command = "Convert Tables.pdf in Downloads into an editable Word document named EditableTables.docx."
+        router = Router()
+        router.llm = self.agent.llm = Mock()
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(router.route(command), "pdf")
+            result = self.agent.safe_run(command)
+        target = self.root / "EditableTables.docx"
+        self.assertIn(str(target), result)
+        self.assertIn("Apple", " ".join(p.text for p in Document(target).paragraphs))
+        self.assertEqual(router.llm.mock_calls, [])
+
     def test_questions_with_optional_page_filter(self):
         self.agent._ask = Mock(return_value="Quiz")
         options = {"count": 5, "difficulty": "easy", "question_type": "mcq"}
@@ -179,10 +208,7 @@ class PDFOperationsTest(unittest.TestCase):
         cases = [
             ("merge", {"files": ["sample.pdf"]*2}, "Apple APPLE Pear Apple APPLE Pear"),
             ("extract_pages", {"pages": "3,1"}, "Pear Apple"),
-            ("delete_pages", {"pages": 2}, "Apple Pear"),
             ("insert_pages", {"source": "sample.pdf", "pages": 3, "position": 1}, "Pear Apple APPLE Pear"),
-            ("duplicate_pages", {"pages": "2-3", "position": "end"}, "Apple APPLE Pear APPLE Pear"),
-            ("reorder_pages", {"pages": [3, 1, 2]}, "Pear Apple APPLE"),
         ]
         for action, options, expected in cases:
             with self.subTest(action=action):
@@ -197,12 +223,24 @@ class PDFOperationsTest(unittest.TestCase):
             self.run_op("split", ranges=[1, 2], output_names=["unused.pdf", "first.pdf"])
         self.assertFalse((self.root / "unused.pdf").exists())
         with self.assertRaises(FileExistsError):
-            self.run_op("delete_pages", pages=1, output_name="sample.pdf")
+            self.run_op("extract_pages", pages=1, output_name="sample.pdf")
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).digest(), self.digest)
         with self.assertRaises(ValueError):
             self.run_op("extract_pages", pages="2-99")
-        self.run_op("delete_pages", pages=3, output_name="sample.pdf", overwrite=True)
+        self.run_op("extract_pages", pages="1-2", output_name="sample.pdf", overwrite=True)
         self.assertIn("Pages: 2", self.run_op("word_count"))
+
+    def test_named_markdown_export(self):
+        self.source.rename(self.root / "Tables.pdf")
+        command = "Convert Tables.pdf in Downloads to Markdown and save it as Structured.md."
+        router = Router()
+        router.llm = self.agent.llm = Mock()
+        target = self.root / "Structured.md"
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(router.route(command), "pdf")
+            self.assertEqual(self.agent.safe_run(command), f"Saved {target}")
+        self.assertIn("Apple", target.read_text(encoding="utf-8"))
+        self.assertEqual(router.llm.mock_calls, [])
 
     def test_conversions(self):
         self.run_op("pdf_to_text")
@@ -212,11 +250,8 @@ class PDFOperationsTest(unittest.TestCase):
         self.run_op("pdf_to_markdown")
         self.assertIn("Apple", (self.root / "sample.md").read_text(encoding="utf-8"))
         self.run_op("markdown_to_pdf", name="sample.md", output_name="rendered.pdf")
-        (self.root / "long.txt").write_text("Long line of text.\n"*250 + "Last line.")
-        self.run_op("text_to_pdf", name="long.txt")
-        with pymupdf.open(self.root / "long.pdf") as doc:
-            self.assertGreater(len(doc), 1)
-            self.assertIn("Last line.", doc[-1].get_text())
+        with pymupdf.open(self.root / "rendered.pdf") as doc:
+            self.assertIn("Apple", doc[0].get_text())
 
     def test_table_export(self):
         with pymupdf.open() as doc:
@@ -227,9 +262,16 @@ class PDFOperationsTest(unittest.TestCase):
                 page.draw_line((60, y), (260, y))
             for x, y, label in [(65, 80, "Fruit"), (165, 80, "Count"), (65, 110, "Pear"), (165, 110, "2")]:
                 page.insert_text((x, y), label)
-            doc.save(self.root / "table.pdf")
-        self.run_op("pdf_to_excel", name="table.pdf")
-        book = load_workbook(self.root / "table.xlsx")
+            doc.save(self.root / "Tables.pdf")
+        command = ("Extract the tables from Tables.pdf in Downloads into an Excel workbook "
+                   "named ExtractedTables.xlsx in Downloads.")
+        router = Router()
+        router.llm = self.agent.llm = Mock()
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            self.assertEqual(router.route(command), "pdf")
+            self.assertIn("Saved 1 table", self.agent.safe_run(command))
+        self.assertEqual(router.llm.mock_calls, [])
+        book = load_workbook(self.root / "ExtractedTables.xlsx")
         self.assertEqual(list(book.active.values), [("Fruit", "Count"), ("Pear", "2")])
         book.close()
 

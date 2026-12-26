@@ -12,9 +12,8 @@ from loguru import logger
 
 from agents.base_agent import BaseAgent
 from agents.pdf_conversions import PDFConversions
-from agents.pdf_files import (all_pages_requested, explicit_input_location, flag, input_file, integer, named_compare, named_extract, named_insert,
-                             named_questions, named_split, named_summary, output_file, pages, readable_page, split_selections,
-                             staged_outputs)
+from agents.pdf_files import (all_pages_requested, explicit_input_location, explicit_pdf_command, flag, input_file,
+                             integer, output_file, pages, readable_page, split_selections, staged_outputs)
 from config import OLLAMA_BASE_URL, OLLAMA_MODEL
 
 
@@ -25,11 +24,8 @@ OPERATIONS = {
     "search_text": "name, query, optional case_sensitive (boolean)",
     "merge": "files (ordered input filenames only), path (input folder), optional output_name and output_path",
     "split": "name, optional ranges (one selection per output; default each page), optional output_names (list)",
-    "delete_pages": "name, pages to remove",
     "extract_pages": "name, pages to keep",
     "insert_pages": "name (destination), source (second PDF), optional pages from source, position",
-    "reorder_pages": "name, pages (every page exactly once in new order)",
-    "duplicate_pages": "name, pages to copy, position",
     "summarize": "name, optional detail (concise or detailed)",
     "summarize_page": "name, pages, optional detail (concise or detailed)",
     "generate_notes": "name, optional pages",
@@ -39,9 +35,6 @@ OPERATIONS = {
     "pdf_to_excel": "name (.pdf tables to .xlsx)",
     "pdf_to_text": "name (.pdf to .txt)",
     "pdf_to_markdown": "name (.pdf to .md)",
-    "word_to_pdf": "name (.docx to .pdf)",
-    "excel_to_pdf": "name (.xlsx to .pdf), optional worksheets (list of names), orientation (portrait/landscape), scale (fit-width/fit-page or integer percent 10-400)",
-    "text_to_pdf": "name (.txt to .pdf)",
     "markdown_to_pdf": "name (.md to .pdf)",
 }
 PDF_PROMPT = """Parse one PDF command. Return only a JSON object with action and its arguments.
@@ -93,10 +86,9 @@ class PDFAgent(PDFConversions, BaseAgent):
         self.llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
 
     def parse_command(self, command: str) -> dict:
-        for parser in (named_questions, named_compare, named_summary, named_extract, named_split, named_insert):
-            explicit = parser(command)
-            if explicit:
-                return explicit
+        explicit = explicit_pdf_command(command)
+        if explicit:
+            return explicit
         # Small models can drop a directory or corrupt JSON backslash escapes.
         # Give explicit full paths reversible filenames before asking for intent.
         paths = {}
@@ -214,21 +206,11 @@ class PDFAgent(PDFConversions, BaseAgent):
             original = stack.enter_context(pymupdf.open(source))
             output = stack.enter_context(pymupdf.open())
             order = list(range(len(original)))
-            donor = original
-            if action == "insert_pages":
+            if action == "extract_pages":
+                order = pages(data.get("pages"), len(original))
+            else:
                 donor = stack.enter_context(pymupdf.open(input_file(data, "source")))
-            selected = (list(range(len(donor))) if action == "insert_pages" and "pages" not in data
-                        else pages(data.get("pages"), len(donor)))
-            if action == "delete_pages":
-                removed = set(selected)
-                order = [i for i in order if i not in removed]
-            elif action == "extract_pages":
-                order = selected
-            elif action == "reorder_pages":
-                if sorted(selected) != order:
-                    raise ValueError("Reordering requires every original page exactly once.")
-                order = selected
-            elif action in {"insert_pages", "duplicate_pages"}:
+                selected = pages(data["pages"], len(donor)) if "pages" in data else range(len(donor))
                 position = data.get("position")
                 offset = len(order) if position == "end" else integer(position, "Position", 1, len(order)+1)-1
                 for i in order[:offset]:
@@ -243,20 +225,11 @@ class PDFAgent(PDFConversions, BaseAgent):
             output.save(temp)
         return f"Saved {target}"
 
-    def delete_pages(self, data: dict) -> str:
-        return self._edit(data, "delete_pages")
-
     def extract_pages(self, data: dict) -> str:
         return self._edit(data, "extract_pages")
 
-    def reorder_pages(self, data: dict) -> str:
-        return self._edit(data, "reorder_pages")
-
     def insert_pages(self, data: dict) -> str:
         return self._edit(data, "insert_pages")
-
-    def duplicate_pages(self, data: dict) -> str:
-        return self._edit(data, "duplicate_pages")
 
     def merge(self, data: dict) -> str:
         files = data.get("files")

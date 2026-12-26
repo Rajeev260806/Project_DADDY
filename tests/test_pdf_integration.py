@@ -1,4 +1,4 @@
-"""Opt-in integration checks for the locally configured Ollama model and desktop Office."""
+"""Opt-in integration checks for the locally configured Ollama model."""
 import os
 import tempfile
 import unittest
@@ -6,8 +6,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pymupdf
-from docx import Document
-from openpyxl import Workbook
 
 from agents.pdf_agent import PDFAgent
 from core.router import Router
@@ -80,8 +78,8 @@ class RoutingTest(unittest.TestCase):
         router = Router()
         for command, expected in [
             ("Delete report.pdf from Downloads", "filesystem"),
-            ("Remove page 2 from report.pdf", "pdf"),
-            ("Convert report.docx to PDF", "pdf"),
+            ("Extract page 2 from report.pdf", "pdf"),
+            ("Convert report.md to PDF", "pdf"),
             ("Add a heading to report.docx", "word"),
             ("Search my indexed documents for tides", "rag"),
             ("What causes the tides?", "general"),
@@ -96,27 +94,3 @@ class RoutingTest(unittest.TestCase):
                 doc.new_page().insert_text((50, 80), "A small document.")
                 doc.save(source)
             self.assertIn("Words: 3", PDFAgent().safe_run(f'Count the words in "{source}".'))
-
-
-@unittest.skipUnless(os.getenv("TEST_OFFICE"), "Set TEST_OFFICE on a machine with Word and Excel")
-class OfficeTest(unittest.TestCase):
-    def test_office_exports(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            agent = PDFAgent()
-            word = Document()
-            word.add_paragraph("Quarterly report")
-            word.save(root / "report.docx")
-            agent.word_to_pdf({"path": folder, "name": "report.docx"})
-            with pymupdf.open(root / "report.pdf") as doc:
-                self.assertIn("Quarterly report", doc[0].get_text())
-            book = Workbook()
-            book.active["A1"] = "Excluded sheet"
-            book.create_sheet("Revenue")["A1"] = "Selected sheet"
-            book.save(root / "budget.xlsx")
-            agent.excel_to_pdf({"path": folder, "name": "budget.xlsx", "worksheets": ["Revenue"],
-                                "orientation": "landscape", "scale": "fit-page"})
-            with pymupdf.open(root / "budget.pdf") as doc:
-                self.assertEqual(len(doc), 1)
-                self.assertIn("Selected sheet", doc[0].get_text())
-                self.assertGreater(doc[0].rect.width, doc[0].rect.height)
