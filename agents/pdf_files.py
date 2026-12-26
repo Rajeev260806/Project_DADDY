@@ -54,7 +54,7 @@ def explicit_pdf_command(command):
                 r"(?:(?!\.pdf\b).)*?(?:\.(?:docx|xlsx|txt)\b|\b(?:word document|excel workbook|text file)\b)"
                 r".*?\b(?:to|into|as)\s+(?:an?\s+)?(?:pdf\b|[^.!?]*?\.pdf\b)", command, re.I):
         return {"action": "unsupported"}
-    for parser in (named_pdf_export, named_questions, named_compare, named_summary, named_extract, named_split, named_insert):
+    for parser in (named_pdf_export, named_questions, named_compare, named_summary, named_text, named_extract, named_split, named_insert):
         data = parser(command)
         if data:
             return data
@@ -118,21 +118,36 @@ def named_questions(command):
 
 
 def named_summary(command):
-    """Read an explicit page-summary request without delegating its operation or scope."""
+    """Select a whole-document or page summary based on the stated scope."""
     match = re.fullmatch(
         r"\s*(?:please\s+)?(?:(?:give\s+me\s+)?(?:a\s+)?(?:(?P<detail>detailed|concise)\s+)?"
-        r"summary\s+of|summarize)\s+(?:only\s+)?pages?\s+"
-        rf"(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)\s+(?:of|from)\s+(?P<name>{_PDF_NAME})"
+        r"summary\s+of|summarize)\s+"
+        rf"(?:(?:only\s+)?pages?\s+(?P<pages>{_PAGE_RANGE}(?:{_PAGE_SEPARATOR}{_PAGE_RANGE})*)\s+(?:of|from)\s+)?"
+        rf"(?P<name>{_PDF_NAME})"
         rf"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?[.!]?\s*",
         command, re.I,
     )
     if not match:
         return None
-    return {
-        "action": "summarize_page", "detail": (match["detail"] or "concise").lower(),
-        "pages": re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I),
+    data = {
+        "action": "summarize_page" if match["pages"] else "summarize",
+        "detail": (match["detail"] or "concise").lower(),
         "name": match["name"].strip("\"'"), "path": match["path"] or "Documents",
     }
+    if match["pages"]:
+        data["pages"] = re.split(_PAGE_SEPARATOR, match["pages"], flags=re.I)
+    return data
+
+
+def named_text(command):
+    match = re.fullmatch(
+        r"\s*(?:please\s+)?extract\s+(?:all\s+)?(?:the\s+)?text\s+from\s+"
+        rf"(?P<name>{_PDF_NAME})(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<path>{_SHORTCUT})(?:\s+folder)?)?[.!]?\s*",
+        command, re.I,
+    )
+    if match:
+        return {"action": "extract_text", "name": match["name"].strip("\"'"), "path": match["path"] or "Documents"}
+    return None
 
 
 def named_extract(command):

@@ -115,6 +115,25 @@ class PDFOperationsTest(unittest.TestCase):
             self.assertEqual(self.agent.safe_run(command), "Summary")
         self.agent._ask.assert_called_once_with("Write a detailed summary.", "Page 2\nAPPLE\n\nPage 3\nPear")
 
+    def test_named_summary_scope_through_router(self):
+        self.source.rename(self.root / "Guide.pdf")
+        router = Router()
+        router.llm = self.agent.llm = Mock()
+        self.agent._ask = Mock(return_value="Summary")
+        full = "Page 1\nApple\n\nPage 2\nAPPLE\n\nPage 3\nPear"
+        cases = [
+            ("Give me a concise summary of Guide.pdf in Downloads.", "concise", full),
+            ("Summarize Guide.pdf in Downloads.", "concise", full),
+            ("Give me a detailed summary of pages 2-3 of Guide.pdf in Downloads.", "detailed", "Page 2\nAPPLE\n\nPage 3\nPear"),
+        ]
+        with patch.dict("agents.document_paths.SHORTCUTS", {"downloads": str(self.root)}):
+            for command, detail, evidence in cases:
+                with self.subTest(command=command):
+                    self.assertEqual(router.route(command), "pdf")
+                    self.assertEqual(self.agent.safe_run(command), "Summary")
+                    self.agent._ask.assert_called_with(f"Write a {detail} summary.", evidence)
+        self.assertEqual(self.agent.llm.mock_calls, [])
+
     def test_insert_from_shared_folder(self):
         self.source.rename(self.root / "Guide.pdf")
         with pymupdf.open() as appendix:
